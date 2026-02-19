@@ -1,6 +1,8 @@
 import os
 import shutil
 import tkinter as tk
+from collections import defaultdict
+from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 
@@ -39,6 +41,12 @@ class RemoverApp(tk.Tk):
         self.title("Remover")
         self.geometry("980x620")
         self.minsize(760, 500)
+        self._icon_image = None
+        self._choose_icon = None
+        self._apply_icon = None
+
+        self._set_window_icon()
+        self._build_button_icons()
 
         self.root_folder_var = tk.StringVar()
         self.folder_name_var = tk.StringVar()
@@ -46,6 +54,8 @@ class RemoverApp(tk.Tk):
             value="Choose a root folder and enter a folder name."
         )
         self.preview_paths = []
+        self._cached_root_folder = None
+        self._directory_index = {}
 
         self._build_ui()
         self._bind_events()
@@ -69,28 +79,26 @@ class RemoverApp(tk.Tk):
 
         ttk.Label(controls, text="Root folder:").grid(row=0, column=0, sticky="w")
         ttk.Entry(controls, textvariable=self.root_folder_var).grid(
-            row=1, column=0, sticky="ew", padx=(0, 8)
+            row=1, column=0, sticky="ew", padx=(0, 8), pady=(0, 10)
         )
-        ttk.Button(controls, text="Choose…", command=self._choose_root_folder).grid(
-            row=1, column=1, sticky="ew", padx=(0, 8)
+        self.choose_button = ttk.Button(
+            controls,
+            text="Choose…",
+            image=self._choose_icon,
+            compound=tk.LEFT,
+            command=self._choose_root_folder,
         )
+        self.choose_button.grid(row=1, column=1, sticky="ew", pady=(0, 10))
 
         ttk.Label(controls, text="Directory name to remove:").grid(
-            row=0, column=2, sticky="w"
+            row=2, column=0, sticky="w"
         )
         ttk.Entry(controls, textvariable=self.folder_name_var).grid(
-            row=1, column=2, sticky="ew", padx=(0, 8)
+            row=3, column=0, sticky="ew", padx=(0, 8)
         )
 
-        self.remove_button = ttk.Button(
-            controls, text="Apply Deletion", command=self._apply_deletion
-        )
-        self.remove_button.grid(row=1, column=3, sticky="ew")
-
-        controls.columnconfigure(0, weight=2)
+        controls.columnconfigure(0, weight=1)
         controls.columnconfigure(1, weight=0)
-        controls.columnconfigure(2, weight=1)
-        controls.columnconfigure(3, weight=0)
 
         preview_label = ttk.Label(
             root, text="Preview: directories that will be deleted"
@@ -109,20 +117,93 @@ class RemoverApp(tk.Tk):
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
         self.preview_listbox.config(yscrollcommand=scrollbar.set)
 
-        status = ttk.Label(root, textvariable=self.status_var)
-        status.pack(anchor=tk.W, pady=(10, 0))
+        bottom_bar = ttk.Frame(root)
+        bottom_bar.pack(fill=tk.X, pady=(10, 0))
+
+        status = ttk.Label(bottom_bar, textvariable=self.status_var)
+        status.pack(side=tk.LEFT, anchor=tk.W)
+
+        self.remove_button = ttk.Button(
+            bottom_bar,
+            text="Apply Deletion",
+            image=self._apply_icon,
+            compound=tk.LEFT,
+            command=self._apply_deletion,
+        )
+        self.remove_button.pack(side=tk.RIGHT, anchor=tk.E)
+
+    def _set_window_icon(self):
+        project_root = Path(__file__).resolve().parent
+        icon_candidates = [
+            project_root / "assets" / "logo-512.png",
+            project_root / "assets" / "logo-1024.png",
+        ]
+
+        for icon_path in icon_candidates:
+            if icon_path.exists():
+                try:
+                    self._icon_image = tk.PhotoImage(file=str(icon_path))
+                    self.iconphoto(True, self._icon_image)
+                    return
+                except tk.TclError:
+                    continue
+
+    def _build_button_icons(self):
+        self._choose_icon = tk.PhotoImage(width=16, height=16)
+        self._choose_icon.put("#F6C453", to=(1, 5, 15, 15))
+        self._choose_icon.put("#E3B23C", to=(1, 7, 15, 15))
+        self._choose_icon.put("#FFE089", to=(3, 3, 9, 6))
+
+        self._apply_icon = tk.PhotoImage(width=16, height=16)
+        self._apply_icon.put("#E15B64", to=(4, 2, 12, 4))
+        self._apply_icon.put("#D24C55", to=(3, 4, 13, 14))
+        self._apply_icon.put("#F5F5F5", to=(6, 6, 10, 12))
 
     def _bind_events(self):
-        self.root_folder_var.trace_add("write", self._on_input_change)
-        self.folder_name_var.trace_add("write", self._on_input_change)
+        self.root_folder_var.trace_add("write", self._on_root_folder_change)
+        self.folder_name_var.trace_add("write", self._on_folder_name_change)
 
-    def _on_input_change(self, *_):
+    def _on_root_folder_change(self, *_):
+        self._cached_root_folder = None
+        self._directory_index = {}
+        self._update_preview()
+
+    def _on_folder_name_change(self, *_):
         self._update_preview()
 
     def _choose_root_folder(self):
         chosen = filedialog.askdirectory(title="Choose Root Folder")
         if chosen:
             self.root_folder_var.set(chosen)
+
+    def _build_directory_index(self, root_folder):
+        index = defaultdict(list)
+        for current_root, dirs, _ in os.walk(root_folder):
+            for directory in dirs:
+                index[directory].append(os.path.join(current_root, directory))
+        return {name: sorted(paths) for name, paths in index.items()}
+
+    def _ensure_directory_index(self, root_folder):
+        if self._cached_root_folder == root_folder:
+            return True
+
+        self.status_var.set("Indexing directories for selected root folder...")
+        self.update_idletasks()
+
+        self._directory_index = self._build_directory_index(root_folder)
+        self._cached_root_folder = root_folder
+        return True
+
+    def _refresh_directory_index(self):
+        root_folder = self.root_folder_var.get().strip()
+        self._cached_root_folder = None
+        self._directory_index = {}
+
+        if root_folder and os.path.isdir(root_folder):
+            self.status_var.set("Refreshing directory index...")
+            self.update_idletasks()
+            self._directory_index = self._build_directory_index(root_folder)
+            self._cached_root_folder = root_folder
 
     def _update_preview(self):
         root_folder = self.root_folder_var.get().strip()
@@ -141,7 +222,8 @@ class RemoverApp(tk.Tk):
             self.remove_button.state(["disabled"])
             return
 
-        self.preview_paths = find_matching_directories(root_folder, folder_name)
+        self._ensure_directory_index(root_folder)
+        self.preview_paths = self._directory_index.get(folder_name, [])
 
         for path in self.preview_paths:
             self.preview_listbox.insert(tk.END, path)
@@ -192,6 +274,7 @@ class RemoverApp(tk.Tk):
                 message=f"Deleted {deleted_count} directories.",
             )
 
+        self._refresh_directory_index()
         self._update_preview()
 
 
