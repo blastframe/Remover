@@ -2,8 +2,31 @@ import os
 import shutil
 import tkinter as tk
 from collections import defaultdict
+from difflib import SequenceMatcher
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
+
+BLENDER_SUPPORT_PATH = Path.home() / "Library/Application Support/Blender"
+PRESET_GROUPS = {
+    "All Blastframe Add-ons": [
+        "key_selected_objects",
+        "graphkit",
+        "delete_static_channels",
+        "animcopy",
+        "keys",
+        "grease_pencil_design",
+        "go_panel",
+    ],
+    "Ultimate Animators Bundle": [
+        "key_selected_objects",
+        "graphkit",
+        "delete_static_channels",
+        "animcopy",
+        "keys",
+    ],
+    "Grease Pencil Design": ["grease_pencil_design"],
+    "Go Panel": ["go_panel"],
+}
 
 
 def find_matching_directories(root_dir, folder_name):
@@ -49,7 +72,11 @@ class RemoverApp(tk.Tk):
         self._build_button_icons()
 
         self.root_folder_var = tk.StringVar()
+        self.preset_var = tk.StringVar(value="")
         self.folder_name_var = tk.StringVar()
+        self.case_sensitive_var = tk.BooleanVar(value=False)
+        self.exact_match_var = tk.BooleanVar(value=False)
+        self.fuzzy_threshold_var = tk.DoubleVar(value=0.6)
         self.status_var = tk.StringVar(
             value="Choose a root folder and enter a folder name."
         )
@@ -70,7 +97,7 @@ class RemoverApp(tk.Tk):
 
         subtitle = ttk.Label(
             root,
-            text="Remove all directories whose name exactly matches the specified folder name.",
+            text="Preview and remove directories by exact or fuzzy name matching.",
         )
         subtitle.pack(anchor=tk.W, pady=(4, 12))
 
@@ -90,12 +117,65 @@ class RemoverApp(tk.Tk):
         )
         self.choose_button.grid(row=1, column=1, sticky="ew", pady=(0, 10))
 
+        ttk.Label(controls, text="Preset:").grid(row=2, column=0, sticky="w")
+        self.preset_combobox = ttk.Combobox(
+            controls,
+            textvariable=self.preset_var,
+            values=["", *PRESET_GROUPS.keys()],
+            state="readonly",
+        )
+        self.preset_combobox.grid(
+            row=3, column=0, sticky="ew", padx=(0, 8), pady=(0, 10)
+        )
+        self.preset_combobox.set("")
+
         ttk.Label(controls, text="Directory name to remove:").grid(
-            row=2, column=0, sticky="w"
+            row=4, column=0, sticky="w"
         )
         ttk.Entry(controls, textvariable=self.folder_name_var).grid(
-            row=3, column=0, sticky="ew", padx=(0, 8)
+            row=5, column=0, sticky="ew", padx=(0, 8)
         )
+
+        match_options = ttk.Frame(controls)
+        match_options.grid(row=6, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+        self.case_sensitive_check = ttk.Checkbutton(
+            match_options,
+            text="Case sensitive",
+            variable=self.case_sensitive_var,
+        )
+        self.case_sensitive_check.pack(side=tk.LEFT)
+
+        self.exact_match_check = ttk.Checkbutton(
+            match_options,
+            text="Exact match",
+            variable=self.exact_match_var,
+        )
+        self.exact_match_check.pack(side=tk.LEFT, padx=(14, 0))
+
+        threshold_row = ttk.Frame(controls)
+        threshold_row.grid(row=7, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        threshold_row.columnconfigure(1, weight=1)
+
+        ttk.Label(threshold_row, text="Fuzzy threshold:").grid(
+            row=0, column=0, sticky="w", padx=(0, 8)
+        )
+
+        self.fuzzy_threshold_scale = ttk.Scale(
+            threshold_row,
+            from_=0.0,
+            to=1.0,
+            variable=self.fuzzy_threshold_var,
+            command=self._on_threshold_change,
+        )
+        self.fuzzy_threshold_scale.grid(row=0, column=1, sticky="ew")
+
+        self.fuzzy_threshold_value_label = ttk.Label(
+            threshold_row,
+            text=f"{self.fuzzy_threshold_var.get():.2f}",
+            width=4,
+        )
+        self.fuzzy_threshold_value_label.grid(row=0, column=2, sticky="e", padx=(8, 0))
 
         controls.columnconfigure(0, weight=1)
         controls.columnconfigure(1, weight=0)
@@ -108,14 +188,37 @@ class RemoverApp(tk.Tk):
         preview_frame = ttk.Frame(root)
         preview_frame.pack(fill=tk.BOTH, expand=True)
 
-        self.preview_listbox = tk.Listbox(preview_frame, selectmode=tk.EXTENDED)
+        preview_listbox_frame = ttk.Frame(preview_frame)
+        preview_listbox_frame.pack(fill=tk.BOTH, expand=True)
+
+        self.preview_listbox = tk.Listbox(
+            preview_listbox_frame,
+            selectmode=tk.EXTENDED,
+            exportselection=False,
+            activestyle="dotbox",
+            width=1,
+            height=20,
+        )
         self.preview_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
-        scrollbar = ttk.Scrollbar(
-            preview_frame, orient=tk.VERTICAL, command=self.preview_listbox.yview
+        scrollbar_y = ttk.Scrollbar(
+            preview_listbox_frame,
+            orient=tk.VERTICAL,
+            command=self.preview_listbox.yview,
         )
-        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-        self.preview_listbox.config(yscrollcommand=scrollbar.set)
+        scrollbar_y.pack(side=tk.RIGHT, fill=tk.Y)
+
+        scrollbar_x = ttk.Scrollbar(
+            preview_frame,
+            orient=tk.HORIZONTAL,
+            command=self.preview_listbox.xview,
+        )
+        scrollbar_x.pack(fill=tk.X)
+
+        self.preview_listbox.config(
+            yscrollcommand=scrollbar_y.set,
+            xscrollcommand=scrollbar_x.set,
+        )
 
         bottom_bar = ttk.Frame(root)
         bottom_bar.pack(fill=tk.X, pady=(10, 0))
@@ -161,7 +264,11 @@ class RemoverApp(tk.Tk):
 
     def _bind_events(self):
         self.root_folder_var.trace_add("write", self._on_root_folder_change)
+        self.preset_var.trace_add("write", self._on_preset_change)
         self.folder_name_var.trace_add("write", self._on_folder_name_change)
+        self.case_sensitive_var.trace_add("write", self._on_match_options_change)
+        self.exact_match_var.trace_add("write", self._on_match_options_change)
+        self.fuzzy_threshold_var.trace_add("write", self._on_match_options_change)
 
     def _on_root_folder_change(self, *_):
         self._cached_root_folder = None
@@ -171,10 +278,29 @@ class RemoverApp(tk.Tk):
     def _on_folder_name_change(self, *_):
         self._update_preview()
 
+    def _on_match_options_change(self, *_):
+        self._update_preview()
+
+    def _on_threshold_change(self, value):
+        threshold = round(float(value), 2)
+        self.fuzzy_threshold_var.set(threshold)
+        self.fuzzy_threshold_value_label.config(text=f"{threshold:.2f}")
+
     def _choose_root_folder(self):
         chosen = filedialog.askdirectory(title="Choose Root Folder")
         if chosen:
             self.root_folder_var.set(chosen)
+
+    def _on_preset_change(self, *_):
+        preset_name = self.preset_var.get()
+        if preset_name in PRESET_GROUPS:
+            self.root_folder_var.set(str(BLENDER_SUPPORT_PATH))
+            self.folder_name_var.set(", ".join(PRESET_GROUPS[preset_name]))
+            self.exact_match_var.set(True)
+        self._update_preview()
+
+    def _parse_folder_names(self, folder_name):
+        return [name.strip() for name in folder_name.split(",") if name.strip()]
 
     def _build_directory_index(self, root_folder):
         index = defaultdict(list)
@@ -205,6 +331,63 @@ class RemoverApp(tk.Tk):
             self._directory_index = self._build_directory_index(root_folder)
             self._cached_root_folder = root_folder
 
+    def _is_exact_match(self, directory_name, target_name, case_sensitive):
+        if case_sensitive:
+            return directory_name == target_name
+        return directory_name.lower() == target_name.lower()
+
+    def _fuzzy_score(self, directory_name, target_name, case_sensitive):
+        if case_sensitive:
+            candidate = directory_name
+            target = target_name
+        else:
+            candidate = directory_name.lower()
+            target = target_name.lower()
+
+        if not target:
+            return 0.0
+
+        if target in candidate:
+            return 0.95
+
+        return SequenceMatcher(None, candidate, target).ratio()
+
+    def _find_matching_paths(self, folder_name):
+        case_sensitive = self.case_sensitive_var.get()
+        exact_match = self.exact_match_var.get()
+        threshold = self.fuzzy_threshold_var.get()
+        folder_names = self._parse_folder_names(folder_name)
+
+        matched_paths = []
+        seen = set()
+
+        for target_name in folder_names:
+            if exact_match:
+                for directory_name, paths in self._directory_index.items():
+                    if self._is_exact_match(
+                        directory_name, target_name, case_sensitive
+                    ):
+                        for path in paths:
+                            if path not in seen:
+                                seen.add(path)
+                                matched_paths.append(path)
+                continue
+
+            scored_matches = []
+            for directory_name, paths in self._directory_index.items():
+                score = self._fuzzy_score(directory_name, target_name, case_sensitive)
+                if score >= threshold:
+                    scored_matches.append((score, directory_name, paths))
+
+            scored_matches.sort(key=lambda item: (-item[0], item[1]))
+            for _, _, paths in scored_matches:
+                for path in paths:
+                    if path not in seen:
+                        seen.add(path)
+                        matched_paths.append(path)
+
+        return matched_paths
+
     def _update_preview(self):
         root_folder = self.root_folder_var.get().strip()
         folder_name = self.folder_name_var.get().strip()
@@ -223,7 +406,7 @@ class RemoverApp(tk.Tk):
             return
 
         self._ensure_directory_index(root_folder)
-        self.preview_paths = self._directory_index.get(folder_name, [])
+        self.preview_paths = self._find_matching_paths(folder_name)
 
         for path in self.preview_paths:
             self.preview_listbox.insert(tk.END, path)
