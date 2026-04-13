@@ -26,6 +26,24 @@ PRESET_GROUPS = {
     ],
     "Grease Pencil Design": ["grease_pencil_design"],
     "Go Panel": ["go_panel"],
+    "Aov Kit": ["aov-kit"],
+    "Atlas": ["atlas"],
+    "Beam": ["beam"],
+    "Blender Updater": ["blender_updater"],
+    "Camera Master": ["camera_master"],
+    "Controls": ["controls"],
+    "Imagine": ["imagine"],
+    "Limb King": ["limb_king"],
+    "Lunar Escape": ["lunar_escape"],
+    "Neoglyph": ["neoglyph-blender"],
+    "Painterly": ["painterly"],
+    "Pose": ["pose"],
+    "Roundtrip": ["roundtrip"],
+    "Selections": ["selections"],
+    "SVG Genie": ["svgenie"],
+    "Switch": ["switch"],
+    "Warp": ["warp"],
+    "Weightlifter": ["weightlifter"],
 }
 
 
@@ -197,7 +215,6 @@ class RemoverApp(tk.Tk):
             exportselection=False,
             activestyle="dotbox",
             width=1,
-            height=20,
         )
         self.preview_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
